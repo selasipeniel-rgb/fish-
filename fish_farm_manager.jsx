@@ -206,34 +206,53 @@ function Sparkline({data,color="#0d9488",width=120,height=36}){
 }
 
 /* ─── CHART (Canvas bar/line via Chart.js) ───────────────────── */
+function ChartUnavailable(){
+  return <div style={{padding:"2rem",textAlign:"center",fontSize:12,color:C.muted}}>Chart library failed to load. Check your internet connection and refresh.</div>;
+}
 function BarChart({labels,datasets,height=220}){
   const ref=useRef();
   const chartRef=useRef();
+  const [chartErr,setChartErr]=useState(false);
   useEffect(()=>{
-    if(!ref.current||!window.Chart)return;
-    if(chartRef.current)chartRef.current.destroy();
-    chartRef.current=new window.Chart(ref.current,{
-      type:"bar",
-      data:{labels,datasets:datasets.map(d=>({...d,borderRadius:4,borderSkipped:false}))},
-      options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:datasets.length>1,position:"top",labels:{boxWidth:10,font:{size:11}}}},scales:{x:{grid:{display:false},ticks:{font:{size:11}}},y:{grid:{color:"rgba(0,0,0,0.04)"},ticks:{font:{size:11}}}}},
-    });
+    if(!ref.current)return;
+    if(!window.Chart){setChartErr(true);return;}
+    try{
+      if(chartRef.current)chartRef.current.destroy();
+      chartRef.current=new window.Chart(ref.current,{
+        type:"bar",
+        data:{labels,datasets:datasets.map(d=>({...d,borderRadius:4,borderSkipped:false}))},
+        options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:datasets.length>1,position:"top",labels:{boxWidth:10,font:{size:11}}}},scales:{x:{grid:{display:false},ticks:{font:{size:11}}},y:{grid:{color:"rgba(0,0,0,0.04)"},ticks:{font:{size:11}}}}},
+      });
+    }catch(err){
+      console.error("Failed to render bar chart:",err);
+      setChartErr(true);
+    }
     return()=>chartRef.current?.destroy();
   },[labels,datasets]);
+  if(chartErr)return <ChartUnavailable/>;
   return <div style={{position:"relative",height}}><canvas ref={ref} role="img" aria-label="Bar chart"/></div>;
 }
 function LineChart({labels,datasets,height=200}){
   const ref=useRef();
   const chartRef=useRef();
+  const [chartErr,setChartErr]=useState(false);
   useEffect(()=>{
-    if(!ref.current||!window.Chart)return;
-    if(chartRef.current)chartRef.current.destroy();
-    chartRef.current=new window.Chart(ref.current,{
-      type:"line",
-      data:{labels,datasets:datasets.map(d=>({tension:0.4,pointRadius:3,...d}))},
-      options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:datasets.length>1,position:"top",labels:{boxWidth:10,font:{size:11}}}},scales:{x:{grid:{display:false},ticks:{font:{size:11}}},y:{grid:{color:"rgba(0,0,0,0.04)"},ticks:{font:{size:11}}}}},
-    });
+    if(!ref.current)return;
+    if(!window.Chart){setChartErr(true);return;}
+    try{
+      if(chartRef.current)chartRef.current.destroy();
+      chartRef.current=new window.Chart(ref.current,{
+        type:"line",
+        data:{labels,datasets:datasets.map(d=>({tension:0.4,pointRadius:3,...d}))},
+        options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:datasets.length>1,position:"top",labels:{boxWidth:10,font:{size:11}}}},scales:{x:{grid:{display:false},ticks:{font:{size:11}}},y:{grid:{color:"rgba(0,0,0,0.04)"},ticks:{font:{size:11}}}}},
+      });
+    }catch(err){
+      console.error("Failed to render line chart:",err);
+      setChartErr(true);
+    }
     return()=>chartRef.current?.destroy();
   },[labels,datasets]);
+  if(chartErr)return <ChartUnavailable/>;
   return <div style={{position:"relative",height}}><canvas ref={ref} role="img" aria-label="Line chart"/></div>;
 }
 
@@ -251,15 +270,38 @@ export default function FishFarm(){
   const [selectedPond,setSelectedPond]=useState("p1");
   const [modal,setModal]=useState(null);
 
+  const [loadError,setLoadError]=useState(null);
+  const [saveError,setSaveError]=useState(null);
+
   // persist
   useEffect(()=>{
-    try{const s=localStorage.getItem("ff2");if(s){const d=JSON.parse(s);setPonds(d.ponds||DEFAULT_PONDS);setActivities(d.activities||DEFAULT_ACTIVITIES);setWaterLogs(d.waterLogs||DEFAULT_WATER);setFeedStock(d.feedStock||DEFAULT_FEED_STOCK);setExpenses(d.expenses||DEFAULT_EXPENSES);setGrowthLogs(d.growthLogs||DEFAULT_GROWTH);}}catch{}
+    try{
+      const s=localStorage.getItem("ff2");
+      if(s){
+        const d=JSON.parse(s);
+        setPonds(d.ponds||DEFAULT_PONDS);
+        setActivities(d.activities||DEFAULT_ACTIVITIES);
+        setWaterLogs(d.waterLogs||DEFAULT_WATER);
+        setFeedStock(d.feedStock||DEFAULT_FEED_STOCK);
+        setExpenses(d.expenses||DEFAULT_EXPENSES);
+        setGrowthLogs(d.growthLogs||DEFAULT_GROWTH);
+      }
+    }catch(err){
+      console.error("Failed to load saved data:",err);
+      setLoadError("Saved data could not be loaded — using defaults. Your previous data may be corrupted.");
+    }
   },[]);
   useEffect(()=>{
-    try{localStorage.setItem("ff2",JSON.stringify({ponds,activities,waterLogs,feedStock,expenses,growthLogs}));}catch{}
+    try{
+      localStorage.setItem("ff2",JSON.stringify({ponds,activities,waterLogs,feedStock,expenses,growthLogs}));
+      setSaveError(null);
+    }catch(err){
+      console.error("Failed to save data:",err);
+      setSaveError("Unable to save data — storage may be full. Changes will be lost on refresh.");
+    }
   },[ponds,activities,waterLogs,feedStock,expenses,growthLogs]);
 
-  const pond=ponds.find(p=>p.id===selectedPond)||ponds[0];
+  const pond=ponds.find(p=>p.id===selectedPond)||ponds[0]||null;
   const totalFeedKg=feedStock.reduce((s,f)=>s+f.quantityKg,0);
   const totalDailyFeed=ponds.filter(p=>p.status==="active").reduce((s,p)=>s+calcDailyFeed(p),0);
   const daysLeft=Math.floor(totalFeedKg/Math.max(0.1,totalDailyFeed));
@@ -312,6 +354,17 @@ export default function FishFarm(){
         </div>
 
         <Tabs tabs={TABS} active={tab} onChange={setTab}/>
+
+        {/* Persistence error banners */}
+        {(loadError||saveError)&&(
+          <div style={{background:"#fef9c3",border:"0.5px solid #fef08a",borderRadius:10,padding:"10px 14px",marginBottom:"1.25rem",display:"flex",gap:10,alignItems:"flex-start"}}>
+            <i className="ti ti-alert-circle" style={{color:C.yellow,fontSize:18,flexShrink:0}} aria-hidden/>
+            <div style={{fontSize:12}}>
+              {loadError&&<div style={{color:"#92400e",marginBottom:saveError?4:0}}>{loadError}</div>}
+              {saveError&&<div style={{color:"#92400e"}}>{saveError}</div>}
+            </div>
+          </div>
+        )}
 
         {/* ── DASHBOARD ─────────────────────────────────────── */}
         {tab==="dashboard"&&<Dashboard pond={pond} ponds={ponds} activities={activities} waterLogs={waterLogs} feedStock={feedStock} totalFeedKg={totalFeedKg} totalDailyFeed={totalDailyFeed} daysLeft={daysLeft} expenses={expenses} setModal={setModal}/>}
@@ -994,12 +1047,53 @@ function HealthTab({ponds,waterLogs,activities,totalFeedKg,daysLeft}){
   );
 }
 
+/* ═══ VALIDATION HELPERS ═══════════════════════════════════════ */
+function FormErrors({errors}){
+  if(!errors||errors.length===0)return null;
+  return(
+    <div style={{background:"#fee2e2",border:"0.5px solid #fca5a5",borderRadius:8,padding:"8px 12px",marginBottom:12}}>
+      {errors.map((e,i)=><div key={i} style={{fontSize:12,color:"#991b1b",marginBottom:i<errors.length-1?3:0}}>{e}</div>)}
+    </div>
+  );
+}
+
+function validatePositiveNum(val,label){
+  const n=Number(val);
+  if(isNaN(n)||val==="")return`${label} is required.`;
+  if(n<=0)return`${label} must be greater than zero.`;
+  return null;
+}
+
+function validateNonNegativeNum(val,label){
+  const n=Number(val);
+  if(isNaN(n)||val==="")return`${label} is required.`;
+  if(n<0)return`${label} cannot be negative.`;
+  return null;
+}
+
 /* ═══ FORMS ═══════════════════════════════════════════════════ */
 function PondForm({pond,onSave,onClose}){
   const [f,setF]=useState(pond||{name:"",species:"catfish",stage:"fingerling",population:500,avgWeight:10,area:100,volume:50,stocked:todayStr(),status:"active",stockingCost:0});
+  const [errors,setErrors]=useState([]);
   const s=(k,v)=>setF(x=>({...x,[k]:v}));
+
+  const handleSave=()=>{
+    const errs=[];
+    if(!f.name.trim())errs.push("Pond name is required.");
+    const popErr=validatePositiveNum(f.population,"Population");if(popErr)errs.push(popErr);
+    const wtErr=validatePositiveNum(f.avgWeight,"Average weight");if(wtErr)errs.push(wtErr);
+    const areaErr=validatePositiveNum(f.area,"Area");if(areaErr)errs.push(areaErr);
+    const volErr=validatePositiveNum(f.volume,"Volume");if(volErr)errs.push(volErr);
+    const costErr=validateNonNegativeNum(f.stockingCost,"Stocking cost");if(costErr)errs.push(costErr);
+    if(!f.stocked)errs.push("Stocking date is required.");
+    if(errs.length>0){setErrors(errs);return;}
+    setErrors([]);
+    onSave({...f,population:+f.population,avgWeight:+f.avgWeight,area:+f.area,volume:+f.volume,stockingCost:+f.stockingCost});
+  };
+
   return(
     <Modal title={pond?"Edit Pond":"Add New Pond"} onClose={onClose}>
+      <FormErrors errors={errors}/>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
         <FormRow label="Pond Name" span><input value={f.name} onChange={e=>s("name",e.target.value)} style={{fontSize:13}}/></FormRow>
         <FormRow label="Species"><Sel value={f.species} onChange={v=>s("species",v)} options={Object.entries(SPECIES_DATA).map(([k,v])=>[k,v.name])}/></FormRow>
@@ -1014,7 +1108,7 @@ function PondForm({pond,onSave,onClose}){
       </div>
       <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:"1rem"}}>
         <Btn onClick={onClose} variant="outline">Cancel</Btn>
-        <Btn onClick={()=>onSave({...f,population:+f.population,avgWeight:+f.avgWeight,area:+f.area,volume:+f.volume,stockingCost:+f.stockingCost})} variant="primary">Save Pond</Btn>
+        <Btn onClick={handleSave} variant="primary">Save Pond</Btn>
       </div>
     </Modal>
   );
@@ -1022,9 +1116,26 @@ function PondForm({pond,onSave,onClose}){
 
 function ActivityForm({ponds,defaultPond,onSave,onClose}){
   const [f,setF]=useState({pondId:defaultPond,type:"Feeding",quantity:"",unit:"kg",note:"",date:todayStr(),status:"done"});
+  const [errors,setErrors]=useState([]);
   const s=(k,v)=>setF(x=>({...x,[k]:v}));
+
+  const handleSave=()=>{
+    const errs=[];
+    if(!f.pondId)errs.push("Pond is required.");
+    if(!f.date)errs.push("Date is required.");
+    if(f.quantity!==""&&f.quantity!==undefined){
+      const n=Number(f.quantity);
+      if(isNaN(n))errs.push("Quantity must be a valid number.");
+      else if(n<0)errs.push("Quantity cannot be negative.");
+    }
+    if(errs.length>0){setErrors(errs);return;}
+    setErrors([]);
+    onSave({...f,quantity:f.quantity!==""?+f.quantity:undefined});
+  };
+
   return(
     <Modal title="Log Activity" onClose={onClose}>
+      <FormErrors errors={errors}/>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
         <FormRow label="Pond"><Sel value={f.pondId} onChange={v=>s("pondId",v)} options={ponds.map(p=>[p.id,p.name])}/></FormRow>
         <FormRow label="Activity Type"><Sel value={f.type} onChange={v=>s("type",v)} options={ACTIVITY_TYPES.map(t=>[t,t])}/></FormRow>
@@ -1036,7 +1147,7 @@ function ActivityForm({ponds,defaultPond,onSave,onClose}){
       </div>
       <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:"1rem"}}>
         <Btn onClick={onClose} variant="outline">Cancel</Btn>
-        <Btn onClick={()=>onSave(f)} variant="primary">Log Activity</Btn>
+        <Btn onClick={handleSave} variant="primary">Log Activity</Btn>
       </div>
     </Modal>
   );
@@ -1044,9 +1155,28 @@ function ActivityForm({ponds,defaultPond,onSave,onClose}){
 
 function WaterForm({ponds,defaultPond,onSave,onClose}){
   const [f,setF]=useState({pondId:defaultPond,date:todayStr(),temperature:"",ph:"",oxygen:"",ammonia:"",turbidity:""});
+  const [errors,setErrors]=useState([]);
   const s=(k,v)=>setF(x=>({...x,[k]:v}));
+
+  const handleSave=()=>{
+    const errs=[];
+    if(!f.pondId)errs.push("Pond is required.");
+    if(!f.date)errs.push("Date is required.");
+    const filled=WATER_PARAMS.filter(wp=>f[wp.key]!=="");
+    if(filled.length===0)errs.push("At least one water parameter is required.");
+    filled.forEach(wp=>{
+      const v=Number(f[wp.key]);
+      if(isNaN(v))errs.push(`${wp.label.split(" (")[0]} must be a valid number.`);
+      else if(v<0)errs.push(`${wp.label.split(" (")[0]} cannot be negative.`);
+    });
+    if(errs.length>0){setErrors(errs);return;}
+    setErrors([]);
+    onSave(f);
+  };
+
   return(
     <Modal title="Log Water Quality Reading" onClose={onClose} wide>
+      <FormErrors errors={errors}/>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
         <FormRow label="Pond"><Sel value={f.pondId} onChange={v=>s("pondId",v)} options={ponds.map(p=>[p.id,p.name])}/></FormRow>
         <FormRow label="Date"><input type="date" value={f.date} onChange={e=>s("date",e.target.value)} style={{fontSize:13}}/></FormRow>
@@ -1056,7 +1186,7 @@ function WaterForm({ponds,defaultPond,onSave,onClose}){
       </div>
       <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:"1rem"}}>
         <Btn onClick={onClose} variant="outline">Cancel</Btn>
-        <Btn onClick={()=>onSave(f)} variant="primary">Save Reading</Btn>
+        <Btn onClick={handleSave} variant="primary">Save Reading</Btn>
       </div>
     </Modal>
   );
@@ -1064,9 +1194,23 @@ function WaterForm({ponds,defaultPond,onSave,onClose}){
 
 function FeedStockForm({onSave,onClose}){
   const [f,setF]=useState({brand:"",type:"Grower",quantityKg:"",costPerKg:"",dateAdded:todayStr()});
+  const [errors,setErrors]=useState([]);
   const s=(k,v)=>setF(x=>({...x,[k]:v}));
+
+  const handleSave=()=>{
+    const errs=[];
+    if(!f.brand.trim())errs.push("Brand / product name is required.");
+    const qtyErr=validatePositiveNum(f.quantityKg,"Quantity");if(qtyErr)errs.push(qtyErr);
+    const cpkErr=validatePositiveNum(f.costPerKg,"Cost per kg");if(cpkErr)errs.push(cpkErr);
+    if(!f.dateAdded)errs.push("Date is required.");
+    if(errs.length>0){setErrors(errs);return;}
+    setErrors([]);
+    onSave({...f,quantityKg:+f.quantityKg,costPerKg:+f.costPerKg});
+  };
+
   return(
     <Modal title="Add Feed Stock" onClose={onClose}>
+      <FormErrors errors={errors}/>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
         <FormRow label="Brand / Product" span><input value={f.brand} onChange={e=>s("brand",e.target.value)} style={{fontSize:13}}/></FormRow>
         <FormRow label="Feed Type"><Sel value={f.type} onChange={v=>s("type",v)} options={[["Starter","Starter (0.5–1mm)"],["Grower","Grower (2–3mm)"],["Finisher","Finisher (4–6mm)"],["General","General"]]}/></FormRow>
@@ -1076,7 +1220,7 @@ function FeedStockForm({onSave,onClose}){
       </div>
       <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:"1rem"}}>
         <Btn onClick={onClose} variant="outline">Cancel</Btn>
-        <Btn onClick={()=>onSave({...f,quantityKg:+f.quantityKg,costPerKg:+f.costPerKg})} variant="primary">Add Stock</Btn>
+        <Btn onClick={handleSave} variant="primary">Add Stock</Btn>
       </div>
     </Modal>
   );
@@ -1084,9 +1228,22 @@ function FeedStockForm({onSave,onClose}){
 
 function ExpenseForm({ponds,defaultPond,onSave,onClose}){
   const [f,setF]=useState({pondId:defaultPond,category:"Feed",amount:"",date:todayStr(),note:""});
+  const [errors,setErrors]=useState([]);
   const s=(k,v)=>setF(x=>({...x,[k]:v}));
+
+  const handleSave=()=>{
+    const errs=[];
+    if(!f.pondId)errs.push("Pond is required.");
+    const amtErr=validatePositiveNum(f.amount,"Amount");if(amtErr)errs.push(amtErr);
+    if(!f.date)errs.push("Date is required.");
+    if(errs.length>0){setErrors(errs);return;}
+    setErrors([]);
+    onSave({...f,amount:+f.amount});
+  };
+
   return(
     <Modal title="Add Expense" onClose={onClose}>
+      <FormErrors errors={errors}/>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
         <FormRow label="Pond"><Sel value={f.pondId} onChange={v=>s("pondId",v)} options={ponds.map(p=>[p.id,p.name])}/></FormRow>
         <FormRow label="Category"><Sel value={f.category} onChange={v=>s("category",v)} options={EXPENSE_CATS.map(c=>[c,c])}/></FormRow>
@@ -1096,7 +1253,7 @@ function ExpenseForm({ponds,defaultPond,onSave,onClose}){
       </div>
       <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:"1rem"}}>
         <Btn onClick={onClose} variant="outline">Cancel</Btn>
-        <Btn onClick={()=>onSave({...f,amount:+f.amount})} variant="primary">Add Expense</Btn>
+        <Btn onClick={handleSave} variant="primary">Add Expense</Btn>
       </div>
     </Modal>
   );
@@ -1104,9 +1261,27 @@ function ExpenseForm({ponds,defaultPond,onSave,onClose}){
 
 function GrowthForm({ponds,defaultPond,onSave,onClose}){
   const [f,setF]=useState({pondId:defaultPond,date:todayStr(),weight:"",population:""});
+  const [errors,setErrors]=useState([]);
   const s=(k,v)=>setF(x=>({...x,[k]:v}));
+
+  const handleSave=()=>{
+    const errs=[];
+    if(!f.pondId)errs.push("Pond is required.");
+    if(!f.date)errs.push("Date is required.");
+    const wtErr=validatePositiveNum(f.weight,"Average weight");if(wtErr)errs.push(wtErr);
+    if(f.population!==""){
+      const n=Number(f.population);
+      if(isNaN(n))errs.push("Population must be a valid number.");
+      else if(n<=0)errs.push("Population must be greater than zero.");
+    }
+    if(errs.length>0){setErrors(errs);return;}
+    setErrors([]);
+    onSave(f.pondId,{date:f.date,weight:+f.weight,population:+f.population||undefined});
+  };
+
   return(
     <Modal title="Log Growth Sample" onClose={onClose}>
+      <FormErrors errors={errors}/>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
         <FormRow label="Pond"><Sel value={f.pondId} onChange={v=>s("pondId",v)} options={ponds.map(p=>[p.id,p.name])}/></FormRow>
         <FormRow label="Date"><input type="date" value={f.date} onChange={e=>s("date",e.target.value)} style={{fontSize:13}}/></FormRow>
@@ -1115,7 +1290,7 @@ function GrowthForm({ponds,defaultPond,onSave,onClose}){
       </div>
       <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:"1rem"}}>
         <Btn onClick={onClose} variant="outline">Cancel</Btn>
-        <Btn onClick={()=>onSave(f.pondId,{date:f.date,weight:+f.weight,population:+f.population||undefined})} variant="primary">Log Growth</Btn>
+        <Btn onClick={handleSave} variant="primary">Log Growth</Btn>
       </div>
     </Modal>
   );
@@ -1130,9 +1305,12 @@ function FeedCalculator({ponds,onClose}){
   const [cpk,setCpk]=useState(2.5);
   const sp=SPECIES_DATA[species];
   const rate=sp.feedRates[stage];
-  const biomass=(wt*pop)/1000;
+  const safePop=Math.max(0,pop||0);
+  const safeWt=Math.max(0,wt||0);
+  const safeSessions=Math.max(1,sessions||1);
+  const biomass=(safeWt*safePop)/1000;
   const daily=(biomass*rate)/100;
-  const perSess=daily/sessions;
+  const perSess=daily/safeSessions;
   const weekly=daily*7;
   const monthly=daily*30;
   const dailyCost=daily*cpk;
@@ -1150,7 +1328,7 @@ function FeedCalculator({ponds,onClose}){
       <div style={{background:C.bgSec,borderRadius:10,padding:"1rem",marginBottom:"1rem"}}>
         <div style={{fontSize:12,color:C.textSec,marginBottom:10}}>Feeding rate for <strong>{sp.name}</strong> at <strong>{STAGE_LABELS[stage]}</strong>: <strong>{rate}% BW/day</strong></div>
         <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8}}>
-          {[["Biomass",`${biomass.toFixed(1)} kg`,""],["Daily Feed",`${daily.toFixed(2)} kg`,`${perSess.toFixed(2)} kg × ${sessions}×`],["Weekly",`${weekly.toFixed(1)} kg`,""],["Monthly",`${Math.round(monthly)} kg`,""],["Daily Cost",`GHS ${dailyCost.toFixed(2)}`,""],["Monthly Cost",`GHS ${Math.round(dailyCost*30)}`,""]].map(([l,v,s])=>(
+          {[["Biomass",`${biomass.toFixed(1)} kg`,""],["Daily Feed",`${daily.toFixed(2)} kg`,`${perSess.toFixed(2)} kg × ${safeSessions}×`],["Weekly",`${weekly.toFixed(1)} kg`,""],["Monthly",`${Math.round(monthly)} kg`,""],["Daily Cost",`GHS ${dailyCost.toFixed(2)}`,""],["Monthly Cost",`GHS ${Math.round(dailyCost*30)}`,""]].map(([l,v,s])=>(
             <div key={l} style={{background:C.bg,borderRadius:8,padding:"10px 12px",border:`0.5px solid ${C.border}`}}>
               <div style={{fontSize:10,color:C.textSec}}>{l}</div>
               <div style={{fontSize:15,fontWeight:500,color:C.teal,margin:"3px 0"}}>{v}</div>
@@ -1165,7 +1343,7 @@ function FeedCalculator({ponds,onClose}){
       </div>
       <div style={{background:C.bgSec,borderRadius:8,padding:"10px 14px"}}>
         <div style={{fontSize:12,fontWeight:500,marginBottom:8}}>Recommended Schedule</div>
-        {(TIMES[Math.min(sessions,4)]||TIMES[3]).map((t,i)=>(
+        {(TIMES[Math.min(safeSessions,4)]||TIMES[3]).map((t,i)=>(
           <div key={i} style={{display:"flex",justifyContent:"space-between",fontSize:12,padding:"4px 0",borderBottom:`0.5px solid ${C.border}`}}>
             <span style={{color:C.textSec}}>Session {i+1} — {t}</span>
             <span style={{fontWeight:500}}>{perSess.toFixed(2)} kg</span>
