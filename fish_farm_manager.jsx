@@ -1,29 +1,6 @@
 import { useState, useEffect, useRef } from "react";
-
-/* ─── CONSTANTS ─────────────────────────────────────────────── */
-const SPECIES_DATA = {
-  catfish: { name:"Catfish", feedRates:{fingerling:6,juvenile:4,growout:2.5,preharvest:1.5}, idealFCR:1.5, harvestWeightG:900, pricePerKg:12 },
-  tilapia: { name:"Tilapia", feedRates:{fingerling:7,juvenile:4.5,growout:3,preharvest:1.5}, idealFCR:1.6, harvestWeightG:600, pricePerKg:10 },
-  salmon:  { name:"Salmon",  feedRates:{fingerling:5,juvenile:3.5,growout:2,preharvest:1},   idealFCR:1.2, harvestWeightG:4000,pricePerKg:45 },
-  carp:    { name:"Carp",    feedRates:{fingerling:6,juvenile:4,growout:2.5,preharvest:1.5}, idealFCR:1.7, harvestWeightG:800, pricePerKg:8 },
-};
-const STAGES = ["fingerling","juvenile","growout","preharvest"];
-const STAGE_LABELS = {fingerling:"Fingerling",juvenile:"Juvenile",growout:"Grow-out",preharvest:"Pre-harvest"};
-const STAGE_TASKS = {
-  fingerling:["Check water temperature (26–30°C)","Feed 3× daily (starter pellets 0.5–1mm)","Monitor dissolved oxygen >5 mg/L","Check for disease signs daily","Maintain stocking density <200/m³","Remove dead fish immediately"],
-  juvenile:  ["Feed 3× daily (grower pellets 2mm)","Weekly weight sampling (10 fish/pond)","Monitor pH (6.5–8.5)","Check ammonia levels weekly","Water exchange 20–30% weekly","Record growth data"],
-  growout:   ["Feed 2–3× daily (finisher pellets 4–6mm)","Bi-weekly weight sampling","Monitor water quality parameters","Check for overcrowding signs","Adjust feed based on appetite & FCR","Inspect nets/pond walls"],
-  preharvest:["Reduce feeding rate gradually","Stop feeding 24–48 h before harvest","Prepare harvest equipment & ice","Grade fish by size","Plan transport & market logistics","Record final biomass estimate"],
-};
-const WATER_PARAMS = [
-  {key:"temperature",label:"Temperature (°C)",min:22,max:30,unit:"°C"},
-  {key:"ph",label:"pH",min:6.5,max:8.5,unit:""},
-  {key:"oxygen",label:"Dissolved O₂ (mg/L)",min:5,max:9,unit:"mg/L"},
-  {key:"ammonia",label:"Ammonia (mg/L)",min:0,max:0.5,unit:"mg/L"},
-  {key:"turbidity",label:"Turbidity (NTU)",min:0,max:40,unit:"NTU"},
-];
-const ACTIVITY_TYPES = ["Feeding","Water Change","Sampling","Medication","Stocking","Harvest","Maintenance","Observation","Grading","Fertilization"];
-const EXPENSE_CATS = ["Feed","Labour","Medication","Equipment","Utilities","Transport","Other"];
+import { SPECIES_DATA, STAGES, STAGE_LABELS, STAGE_TASKS, WATER_PARAMS, ACTIVITY_TYPES, EXPENSE_CATS } from "./src/constants";
+import { daysAgo, todayStr, uid, getStatus, calcDailyFeed, calcBiomass, calcEstRevenue } from "./src/helpers";
 
 const DEFAULT_PONDS = [
   {id:"p1",name:"Pond A",species:"catfish",stage:"growout",population:500,avgWeight:350,area:100,volume:50,stocked:daysAgo(60),status:"active",stockingCost:500},
@@ -55,10 +32,6 @@ const DEFAULT_GROWTH = {
   p2:[{date:daysAgo(30),weight:12},{date:daysAgo(14),weight:45},{date:todayStr(),weight:80}],
 };
 
-function daysAgo(n){return new Date(Date.now()-n*86400000).toISOString().split("T")[0];}
-function todayStr(){return new Date().toISOString().split("T")[0];}
-function uid(){return Math.random().toString(36).slice(2,9);}
-
 /* ─── COLORS ─────────────────────────────────────────────────── */
 const C = {
   green:"#16a34a",yellow:"#d97706",red:"#dc2626",teal:"#0d9488",blue:"#2563eb",purple:"#7c3aed",muted:"#6b7280",
@@ -67,35 +40,16 @@ const C = {
   text:"var(--color-text-primary)",textSec:"var(--color-text-secondary)",
 };
 
-/* ─── HELPERS ────────────────────────────────────────────────── */
-function getStatus(val,min,max){
-  const m=(max-min)*0.2;
-  if(val<min-m||val>max+m)return"red";
-  if(val<min||val>max)return"yellow";
-  return"green";
-}
-function calcDailyFeed(p){
-  if(!p)return 0;
-  const sp=SPECIES_DATA[p.species]||SPECIES_DATA.catfish;
-  const rate=sp.feedRates[p.stage]||3;
-  return((p.avgWeight*p.population)/1000)*(rate/100);
-}
-function calcBiomass(p){return(p.avgWeight*p.population)/1000;}
-function calcEstRevenue(p){
-  const sp=SPECIES_DATA[p.species]||SPECIES_DATA.catfish;
-  return(calcBiomass(p)*sp.pricePerKg);
-}
-
 /* ─── UI ATOMS ───────────────────────────────────────────────── */
-function Badge({color="blue",children}){
+export function Badge({color="blue",children}){
   const maps={green:["#dcfce7","#166534"],yellow:["#fef9c3","#92400e"],red:["#fee2e2","#991b1b"],blue:["#dbeafe","#1e40af"],purple:["#ede9fe","#5b21b6"],gray:["#f3f4f6","#374151"]};
   const [bg,tc]=maps[color]||maps.blue;
   return <span style={{background:bg,color:tc,fontSize:11,fontWeight:500,padding:"2px 8px",borderRadius:20,whiteSpace:"nowrap"}}>{children}</span>;
 }
-function Card({children,style={}}){
+export function Card({children,style={}}){
   return <div style={{background:C.bg,border:`0.5px solid ${C.border}`,borderRadius:12,padding:"1rem 1.25rem",...style}}>{children}</div>;
 }
-function MetricCard({label,value,unit="",color,icon,sub}){
+export function MetricCard({label,value,unit="",color,icon,sub}){
   return(
     <div style={{background:C.bgSec,borderRadius:8,padding:"0.75rem 1rem"}}>
       <div style={{fontSize:12,color:C.textSec,marginBottom:4,display:"flex",alignItems:"center",gap:5}}>
@@ -108,7 +62,7 @@ function MetricCard({label,value,unit="",color,icon,sub}){
     </div>
   );
 }
-function SectionHead({icon,title,action}){
+export function SectionHead({icon,title,action}){
   return(
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"1rem"}}>
       <div style={{fontSize:14,fontWeight:500,display:"flex",alignItems:"center",gap:6}}>
@@ -118,7 +72,7 @@ function SectionHead({icon,title,action}){
     </div>
   );
 }
-function Btn({onClick,children,variant="outline",color}){
+export function Btn({onClick,children,variant="outline",color}){
   const styles={
     primary:{background:"#ccfbf1",color:"#0f766e",border:`0.5px solid ${C.teal}`},
     outline:{background:C.bgSec,color:C.textSec,border:`0.5px solid ${C.border}`},
@@ -130,14 +84,14 @@ function Btn({onClick,children,variant="outline",color}){
     </button>
   );
 }
-function ProgressBar({pct,color}){
+export function ProgressBar({pct,color}){
   return(
     <div style={{height:6,background:C.bgSec,borderRadius:3,overflow:"hidden"}}>
       <div style={{width:`${Math.min(100,Math.max(0,pct))}%`,height:"100%",background:color||C.teal,borderRadius:3,transition:"width .4s"}}/>
     </div>
   );
 }
-function Modal({title,onClose,children,wide}){
+export function Modal({title,onClose,children,wide}){
   return(
     <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.45)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:200,padding:"1rem"}}
       onClick={e=>e.target===e.currentTarget&&onClose()}>
@@ -151,14 +105,14 @@ function Modal({title,onClose,children,wide}){
     </div>
   );
 }
-function FormRow({label,children,span}){
+export function FormRow({label,children,span}){
   return(
     <label style={{display:"flex",flexDirection:"column",gap:4,fontSize:12,color:C.textSec,gridColumn:span?"span 2":undefined}}>
       {label}{children}
     </label>
   );
 }
-function Sel({value,onChange,options}){
+export function Sel({value,onChange,options}){
   return(
     <select value={value} onChange={e=>onChange(e.target.value)} style={{fontSize:13}}>
       {options.map(([v,l])=><option key={v} value={v}>{l}</option>)}
@@ -167,7 +121,7 @@ function Sel({value,onChange,options}){
 }
 
 /* ─── TABS ───────────────────────────────────────────────────── */
-function Tabs({tabs,active,onChange}){
+export function Tabs({tabs,active,onChange}){
   return(
     <div style={{display:"flex",gap:2,background:C.bgSec,borderRadius:8,padding:3,marginBottom:"1.5rem",flexWrap:"wrap"}}>
       {tabs.map(t=>(
@@ -183,7 +137,7 @@ function Tabs({tabs,active,onChange}){
 }
 
 /* ─── MINI SPARKLINE (SVG) ───────────────────────────────────── */
-function Sparkline({data,color="#0d9488",width=120,height=36}){
+export function Sparkline({data,color="#0d9488",width=120,height=36}){
   if(!data||data.length<2)return null;
   const vals=data.map(d=>d.y);
   const mn=Math.min(...vals),mx=Math.max(...vals);
