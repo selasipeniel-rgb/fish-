@@ -67,7 +67,7 @@ const C = {
   text:"var(--color-text-primary)",textSec:"var(--color-text-secondary)",
 };
 
-/* ─── HELPERS ────────────────────────────────────────────────── */
+/* ─── SHARED HELPERS ─────────────────────────────────────────── */
 function getStatus(val,min,max){
   const m=(max-min)*0.2;
   if(val<min-m||val>max+m)return"red";
@@ -85,8 +85,29 @@ function calcEstRevenue(p){
   const sp=SPECIES_DATA[p.species]||SPECIES_DATA.catfish;
   return(calcBiomass(p)*sp.pricePerKg);
 }
+function calcPondExpenses(expenses,pondId){
+  return expenses.filter(e=>e.pondId===pondId).reduce((s,e)=>s+(+e.amount||0),0);
+}
+function calcTotalExpenses(expenses){
+  return expenses.reduce((s,e)=>s+(+e.amount||0),0);
+}
+function calcPnL(ponds,expenses,pondFilter){
+  const filteredPonds=pondFilter==="all"?ponds:ponds.filter(p=>p.id===pondFilter);
+  const filteredExpenses=pondFilter==="all"?expenses:expenses.filter(e=>e.pondId===pondFilter);
+  const revenue=filteredPonds.reduce((s,p)=>s+calcEstRevenue(p),0);
+  const cost=calcTotalExpenses(filteredExpenses);
+  return{revenue,cost,margin:revenue-cost};
+}
+function waterParamLabel(wp){return wp.label.split(" (")[0];}
 
-/* ─── UI ATOMS ───────────────────────────────────────────────── */
+/* ─── SHARED HOOK: useFormState ──────────────────────────────── */
+function useFormState(initial){
+  const [f,setF]=useState(initial);
+  const set=(k,v)=>setF(x=>({...x,[k]:v}));
+  return[f,set,setF];
+}
+
+/* ─── REUSABLE UI COMPONENTS ─────────────────────────────────── */
 function Badge({color="blue",children}){
   const maps={green:["#dcfce7","#166534"],yellow:["#fef9c3","#92400e"],red:["#fee2e2","#991b1b"],blue:["#dbeafe","#1e40af"],purple:["#ede9fe","#5b21b6"],gray:["#f3f4f6","#374151"]};
   const [bg,tc]=maps[color]||maps.blue;
@@ -166,6 +187,62 @@ function Sel({value,onChange,options}){
   );
 }
 
+/* ─── NEW SHARED UI: EmptyState ──────────────────────────────── */
+function EmptyState({message,padding="2rem 0"}){
+  return <p style={{fontSize:13,color:C.textSec,textAlign:"center",padding}}>{message}</p>;
+}
+
+/* ─── NEW SHARED UI: DeleteBtn ───────────────────────────────── */
+function DeleteBtn({onClick,label="×"}){
+  return <button onClick={onClick} style={{background:"none",border:"none",cursor:"pointer",color:C.red,fontSize:12}}>{label}</button>;
+}
+
+/* ─── NEW SHARED UI: FilterPills ─────────────────────────────── */
+function FilterPills({items,active,onChange}){
+  return(
+    <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:"1rem"}}>
+      {items.map(([value,label])=>(
+        <button key={value} onClick={()=>onChange(value)} style={{
+          padding:"4px 12px",fontSize:12,borderRadius:20,cursor:"pointer",
+          border:`0.5px solid ${active===value?C.teal:C.border}`,
+          background:active===value?"#ccfbf1":"transparent",
+          color:active===value?"#0f766e":C.textSec,
+        }}>{label}</button>
+      ))}
+    </div>
+  );
+}
+
+/* ─── NEW SHARED UI: WaterParamCard ──────────────────────────── */
+function WaterParamCard({wp,value,showRange}){
+  const v=parseFloat(value);
+  if(isNaN(v))return null;
+  const st=getStatus(v,wp.min,wp.max);
+  return(
+    <div style={{background:C.bgSec,borderRadius:8,padding:showRange?"10px 12px":"8px 12px",borderLeft:`3px solid ${C[st]}`,minWidth:90}}>
+      <div style={{fontSize:showRange?11:10,color:C.textSec}}>{waterParamLabel(wp)}</div>
+      <div style={{fontSize:showRange?20:16,fontWeight:500,color:C[st]}}>{v}{wp.unit}</div>
+      {showRange&&<div style={{fontSize:10,color:C.textSec}}>Range: {wp.min}–{wp.max}</div>}
+      {showRange&&<Badge color={st}>{st}</Badge>}
+    </div>
+  );
+}
+
+/* ─── NEW SHARED UI: FormModal ───────────────────────────────── */
+function FormModal({title,onClose,onSave,saveLabel="Save",wide,children}){
+  return(
+    <Modal title={title} onClose={onClose} wide={wide}>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+        {children}
+      </div>
+      <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:"1rem"}}>
+        <Btn onClick={onClose} variant="outline">Cancel</Btn>
+        <Btn onClick={onSave} variant="primary">{saveLabel}</Btn>
+      </div>
+    </Modal>
+  );
+}
+
 /* ─── TABS ───────────────────────────────────────────────────── */
 function Tabs({tabs,active,onChange}){
   return(
@@ -205,36 +282,29 @@ function Sparkline({data,color="#0d9488",width=120,height=36}){
   );
 }
 
-/* ─── CHART (Canvas bar/line via Chart.js) ───────────────────── */
-function BarChart({labels,datasets,height=220}){
+/* ─── UNIFIED CHART (replaces duplicated BarChart/LineChart) ── */
+function ChartWrapper({type="bar",labels,datasets,height=220}){
   const ref=useRef();
   const chartRef=useRef();
   useEffect(()=>{
     if(!ref.current||!window.Chart)return;
     if(chartRef.current)chartRef.current.destroy();
+    const datasetDefaults=type==="bar"
+      ? datasets.map(d=>({...d,borderRadius:4,borderSkipped:false}))
+      : datasets.map(d=>({tension:0.4,pointRadius:3,...d}));
     chartRef.current=new window.Chart(ref.current,{
-      type:"bar",
-      data:{labels,datasets:datasets.map(d=>({...d,borderRadius:4,borderSkipped:false}))},
-      options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:datasets.length>1,position:"top",labels:{boxWidth:10,font:{size:11}}}},scales:{x:{grid:{display:false},ticks:{font:{size:11}}},y:{grid:{color:"rgba(0,0,0,0.04)"},ticks:{font:{size:11}}}}},
+      type,
+      data:{labels,datasets:datasetDefaults},
+      options:{
+        responsive:true,
+        maintainAspectRatio:false,
+        plugins:{legend:{display:datasets.length>1,position:"top",labels:{boxWidth:10,font:{size:11}}}},
+        scales:{x:{grid:{display:false},ticks:{font:{size:11}}},y:{grid:{color:"rgba(0,0,0,0.04)"},ticks:{font:{size:11}}}},
+      },
     });
     return()=>chartRef.current?.destroy();
-  },[labels,datasets]);
-  return <div style={{position:"relative",height}}><canvas ref={ref} role="img" aria-label="Bar chart"/></div>;
-}
-function LineChart({labels,datasets,height=200}){
-  const ref=useRef();
-  const chartRef=useRef();
-  useEffect(()=>{
-    if(!ref.current||!window.Chart)return;
-    if(chartRef.current)chartRef.current.destroy();
-    chartRef.current=new window.Chart(ref.current,{
-      type:"line",
-      data:{labels,datasets:datasets.map(d=>({tension:0.4,pointRadius:3,...d}))},
-      options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:datasets.length>1,position:"top",labels:{boxWidth:10,font:{size:11}}}},scales:{x:{grid:{display:false},ticks:{font:{size:11}}},y:{grid:{color:"rgba(0,0,0,0.04)"},ticks:{font:{size:11}}}}},
-    });
-    return()=>chartRef.current?.destroy();
-  },[labels,datasets]);
-  return <div style={{position:"relative",height}}><canvas ref={ref} role="img" aria-label="Line chart"/></div>;
+  },[labels,datasets,type]);
+  return <div style={{position:"relative",height}}><canvas ref={ref} role="img" aria-label={`${type} chart`}/></div>;
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -313,31 +383,16 @@ export default function FishFarm(){
 
         <Tabs tabs={TABS} active={tab} onChange={setTab}/>
 
-        {/* ── DASHBOARD ─────────────────────────────────────── */}
         {tab==="dashboard"&&<Dashboard pond={pond} ponds={ponds} activities={activities} waterLogs={waterLogs} feedStock={feedStock} totalFeedKg={totalFeedKg} totalDailyFeed={totalDailyFeed} daysLeft={daysLeft} expenses={expenses} setModal={setModal}/>}
-
-        {/* ── PONDS ─────────────────────────────────────────── */}
         {tab==="ponds"&&<PondsTab ponds={ponds} selectedPond={selectedPond} setModal={setModal} setPonds={setPonds}/>}
-
-        {/* ── ACTIVITIES ────────────────────────────────────── */}
         {tab==="activities"&&<ActivitiesTab pond={pond} ponds={ponds} activities={activities} setActivities={setActivities} setModal={setModal}/>}
-
-        {/* ── WATER ─────────────────────────────────────────── */}
         {tab==="water"&&<WaterTab pond={pond} ponds={ponds} waterLogs={waterLogs} setWaterLogs={setWaterLogs} setModal={setModal}/>}
-
-        {/* ── FEED ──────────────────────────────────────────── */}
         {tab==="feed"&&<FeedTab ponds={ponds} feedStock={feedStock} setFeedStock={setFeedStock} totalFeedKg={totalFeedKg} totalDailyFeed={totalDailyFeed} daysLeft={daysLeft} setModal={setModal}/>}
-
-        {/* ── ANALYTICS ─────────────────────────────────────── */}
         {tab==="analytics"&&<AnalyticsTab pond={pond} ponds={ponds} activities={activities} waterLogs={waterLogs} growthLogs={growthLogs} expenses={expenses} setModal={setModal} addGrowth={addGrowth}/>}
-
-        {/* ── FINANCE ───────────────────────────────────────── */}
         {tab==="finance"&&<FinanceTab ponds={ponds} expenses={expenses} setExpenses={setExpenses} setModal={setModal} addExpense={addExpense}/>}
-
-        {/* ── HEALTH ────────────────────────────────────────── */}
         {tab==="health"&&<HealthTab ponds={ponds} waterLogs={waterLogs} activities={activities} totalFeedKg={totalFeedKg} daysLeft={daysLeft}/>}
 
-        {/* ── MODALS ────────────────────────────────────────── */}
+        {/* Modals */}
         {modal==="addPond"&&<PondForm onSave={p=>{addPond(p);close();}} onClose={close}/>}
         {modal==="editPond"&&<PondForm pond={pond} onSave={p=>{editPond(p);close();}} onClose={close}/>}
         {modal==="addActivity"&&<ActivityForm ponds={ponds} defaultPond={selectedPond} onSave={a=>{addActivity(a);close();}} onClose={close}/>}
@@ -358,9 +413,9 @@ function Dashboard({pond,ponds,activities,waterLogs,feedStock,totalFeedKg,totalD
   const totalFish=ponds.reduce((s,p)=>s+p.population,0);
   const latestWater=waterLogs.filter(w=>w.pondId===pond?.id).slice(-1)[0];
   const recentActs=activities.filter(a=>a.pondId===pond?.id).slice(0,5);
-  const totalExpenses=expenses.filter(e=>e.pondId===pond?.id).reduce((s,e)=>s+(+e.amount||0),0);
+  const totalExp=pond?calcPondExpenses(expenses,pond.id):0;
   const estRevenue=pond?calcEstRevenue(pond):0;
-  const pnl=estRevenue-totalExpenses;
+  const pnl=estRevenue-totalExp;
 
   const waterAlerts=pond&&latestWater?WATER_PARAMS.filter(wp=>{const v=parseFloat(latestWater[wp.key]);return!isNaN(v)&&getStatus(v,wp.min,wp.max)!=="green";}):[]; 
 
@@ -381,7 +436,7 @@ function Dashboard({pond,ponds,activities,waterLogs,feedStock,totalFeedKg,totalD
           <i className="ti ti-alert-triangle" style={{color:C.red,fontSize:18,flexShrink:0}} aria-hidden/>
           <div style={{fontSize:12}}>
             {daysLeft<7&&<div style={{color:"#991b1b",marginBottom:4}}>Feed stock critical — only {daysLeft} days remaining.</div>}
-            {waterAlerts.map(wp=>{const v=parseFloat(latestWater[wp.key]);return<div key={wp.key} style={{color:"#7f1d1d"}}>{pond.name}: {wp.label.split(" (")[0]} = {v}{wp.unit} (out of range)</div>;})}
+            {waterAlerts.map(wp=>{const v=parseFloat(latestWater[wp.key]);return<div key={wp.key} style={{color:"#7f1d1d"}}>{pond.name}: {waterParamLabel(wp)} = {v}{wp.unit} (out of range)</div>;})}
           </div>
         </div>
       )}
@@ -426,24 +481,14 @@ function Dashboard({pond,ponds,activities,waterLogs,feedStock,totalFeedKg,totalD
         )}
       </div>
 
-      {/* Water quick view */}
+      {/* Water quick view — uses shared WaterParamCard */}
       {latestWater&&(
         <Card style={{marginBottom:"1rem"}}>
           <div style={{fontSize:13,fontWeight:500,marginBottom:10}}>
             <i className="ti ti-droplet" style={{marginRight:6,color:C.blue}} aria-hidden/>Latest Water Reading — {latestWater.date}
           </div>
           <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
-            {WATER_PARAMS.map(wp=>{
-              const v=parseFloat(latestWater[wp.key]);
-              if(isNaN(v))return null;
-              const st=getStatus(v,wp.min,wp.max);
-              return(
-                <div key={wp.key} style={{background:C.bgSec,borderRadius:8,padding:"8px 12px",borderLeft:`3px solid ${C[st]}`,minWidth:90}}>
-                  <div style={{fontSize:10,color:C.textSec}}>{wp.label.split(" (")[0]}</div>
-                  <div style={{fontSize:16,fontWeight:500,color:C[st]}}>{v}{wp.unit}</div>
-                </div>
-              );
-            })}
+            {WATER_PARAMS.map(wp=><WaterParamCard key={wp.key} wp={wp} value={latestWater[wp.key]}/>)}
           </div>
         </Card>
       )}
@@ -454,7 +499,7 @@ function Dashboard({pond,ponds,activities,waterLogs,feedStock,totalFeedKg,totalD
           <div style={{fontSize:13,fontWeight:500}}><i className="ti ti-activity" style={{marginRight:6,color:C.muted}} aria-hidden/>Recent Activities — {pond?.name}</div>
           <Btn onClick={()=>setModal("addActivity")} variant="primary"><i className="ti ti-plus" style={{fontSize:13}} aria-hidden/> Log</Btn>
         </div>
-        {recentActs.length===0?<p style={{fontSize:12,color:C.textSec,textAlign:"center",padding:"1rem 0"}}>No activities yet.</p>:
+        {recentActs.length===0?<EmptyState message="No activities yet."/>:
           recentActs.map(a=>(
             <div key={a.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"7px 0",borderBottom:`0.5px solid ${C.border}`}}>
               <span style={{fontSize:12,display:"flex",gap:8,alignItems:"center"}}>
@@ -529,13 +574,9 @@ function ActivitiesTab({pond,ponds,activities,setActivities,setModal}){
     <div>
       <SectionHead icon="ti-clipboard-list" title={`${pondActs.length} activities — ${pond?.name}`}
         action={<Btn onClick={()=>setModal("addActivity")} variant="primary"><i className="ti ti-plus" style={{fontSize:13}} aria-hidden/> Log Activity</Btn>}/>
-      <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:"1rem"}}>
-        {["all",...ACTIVITY_TYPES].map(t=>(
-          <button key={t} onClick={()=>setFilter(t)} style={{padding:"4px 10px",fontSize:11,borderRadius:20,border:`0.5px solid ${filter===t?C.teal:C.border}`,background:filter===t?"#ccfbf1":"transparent",color:filter===t?"#0f766e":C.textSec,cursor:"pointer"}}>{t==="all"?"All":t}</button>
-        ))}
-      </div>
+      <FilterPills items={[["all","All"],...ACTIVITY_TYPES.map(t=>[t,t])]} active={filter} onChange={setFilter}/>
       <Card>
-        {filtered.length===0?<p style={{fontSize:13,color:C.textSec,textAlign:"center",padding:"2rem 0"}}>No activities match this filter.</p>:
+        {filtered.length===0?<EmptyState message="No activities match this filter."/>:
           filtered.slice().reverse().map(a=>(
             <div key={a.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"9px 0",borderBottom:`0.5px solid ${C.border}`}}>
               <div style={{display:"flex",gap:10,alignItems:"center"}}>
@@ -547,7 +588,7 @@ function ActivitiesTab({pond,ponds,activities,setActivities,setModal}){
               </div>
               <div style={{textAlign:"right"}}>
                 <div style={{fontSize:11,color:C.textSec}}>{a.date}</div>
-                <button onClick={()=>setActivities(as=>as.filter(x=>x.id!==a.id))} style={{background:"none",border:"none",cursor:"pointer",color:C.red,fontSize:11}}>remove</button>
+                <DeleteBtn onClick={()=>setActivities(as=>as.filter(x=>x.id!==a.id))} label="remove"/>
               </div>
             </div>
           ))
@@ -569,31 +610,19 @@ function WaterTab({pond,ponds,waterLogs,setWaterLogs,setModal}){
         <div style={{marginBottom:"1rem"}}>
           <div style={{fontSize:12,color:C.textSec,marginBottom:8}}>Latest: {latest.date}</div>
           <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(130px,1fr))",gap:10}}>
-            {WATER_PARAMS.map(wp=>{
-              const v=parseFloat(latest[wp.key]);
-              if(isNaN(v))return null;
-              const st=getStatus(v,wp.min,wp.max);
-              return(
-                <div key={wp.key} style={{background:C.bgSec,borderRadius:8,padding:"10px 12px",borderLeft:`3px solid ${C[st]}`}}>
-                  <div style={{fontSize:11,color:C.textSec}}>{wp.label.split(" (")[0]}</div>
-                  <div style={{fontSize:20,fontWeight:500,color:C[st]}}>{v}{wp.unit}</div>
-                  <div style={{fontSize:10,color:C.textSec}}>Range: {wp.min}–{wp.max}</div>
-                  <Badge color={st}>{st}</Badge>
-                </div>
-              );
-            })}
+            {WATER_PARAMS.map(wp=><WaterParamCard key={wp.key} wp={wp} value={latest[wp.key]} showRange/>)}
           </div>
         </div>
       )}
       <Card>
         <div style={{fontSize:13,fontWeight:500,marginBottom:10}}>Reading History</div>
-        {pondLogs.length===0?<p style={{fontSize:13,color:C.textSec,textAlign:"center",padding:"1.5rem 0"}}>No readings yet for {pond?.name}.</p>:(
+        {pondLogs.length===0?<EmptyState message={`No readings yet for ${pond?.name}.`}/>:(
           <div style={{overflowX:"auto"}}>
             <table style={{width:"100%",fontSize:11,borderCollapse:"collapse",tableLayout:"fixed"}}>
               <thead>
                 <tr style={{color:C.textSec,borderBottom:`0.5px solid ${C.border}`}}>
                   <th style={{textAlign:"left",padding:"5px 0",fontWeight:500}}>Date</th>
-                  {WATER_PARAMS.map(wp=><th key={wp.key} style={{textAlign:"center",fontWeight:500,padding:"5px 3px"}}>{wp.label.split(" (")[0]}</th>)}
+                  {WATER_PARAMS.map(wp=><th key={wp.key} style={{textAlign:"center",fontWeight:500,padding:"5px 3px"}}>{waterParamLabel(wp)}</th>)}
                   <th style={{width:50}}></th>
                 </tr>
               </thead>
@@ -602,7 +631,7 @@ function WaterTab({pond,ponds,waterLogs,setWaterLogs,setModal}){
                   <tr key={w.id} style={{borderBottom:`0.5px solid ${C.border}`}}>
                     <td style={{padding:"7px 0",color:C.textSec,fontSize:11}}>{w.date}</td>
                     {WATER_PARAMS.map(wp=>{const v=parseFloat(w[wp.key]);const st=isNaN(v)?"muted":getStatus(v,wp.min,wp.max);return<td key={wp.key} style={{textAlign:"center",padding:"7px 3px",color:isNaN(v)?C.textSec:C[st],fontWeight:st!=="green"&&!isNaN(v)?500:400}}>{isNaN(v)?"—":v}</td>;})}
-                    <td style={{textAlign:"right"}}><button onClick={()=>setWaterLogs(wl=>wl.filter(x=>x.id!==w.id))} style={{background:"none",border:"none",cursor:"pointer",color:C.red,fontSize:11}}>×</button></td>
+                    <td style={{textAlign:"right"}}><DeleteBtn onClick={()=>setWaterLogs(wl=>wl.filter(x=>x.id!==w.id))}/></td>
                   </tr>
                 ))}
               </tbody>
@@ -658,7 +687,7 @@ function FeedTab({ponds,feedStock,setFeedStock,totalFeedKg,totalDailyFeed,daysLe
 
       <Card>
         <div style={{fontSize:13,fontWeight:500,marginBottom:12}}>Feed Inventory</div>
-        {feedStock.length===0?<p style={{fontSize:13,color:C.textSec,textAlign:"center",padding:"1rem"}}>No stock recorded.</p>:
+        {feedStock.length===0?<EmptyState message="No stock recorded."/>:
           feedStock.map(f=>(
             <div key={f.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 0",borderBottom:`0.5px solid ${C.border}`}}>
               <div>
@@ -667,7 +696,7 @@ function FeedTab({ponds,feedStock,setFeedStock,totalFeedKg,totalDailyFeed,daysLe
               </div>
               <div style={{display:"flex",gap:10,alignItems:"center"}}>
                 <div style={{fontSize:15,fontWeight:500,color:f.quantityKg<30?C.red:C.teal}}>{f.quantityKg} kg</div>
-                <button onClick={()=>setFeedStock(fs=>fs.filter(x=>x.id!==f.id))} style={{background:"none",border:"none",cursor:"pointer",color:C.red,fontSize:12}}>×</button>
+                <DeleteBtn onClick={()=>setFeedStock(fs=>fs.filter(x=>x.id!==f.id))}/>
               </div>
             </div>
           ))
@@ -682,32 +711,27 @@ function AnalyticsTab({pond,ponds,activities,waterLogs,growthLogs,expenses,setMo
   const [view,setView]=useState("growth");
   const growth=growthLogs[pond?.id]||[];
 
-  // Growth chart data
   const growthLabels=growth.map(g=>g.date);
   const growthDatasets=[{label:`${pond?.name} weight (g)`,data:growth.map(g=>g.weight),borderColor:"#0d9488",backgroundColor:"rgba(13,148,136,0.08)",fill:true}];
 
-  // Water trend
   const pondWater=waterLogs.filter(w=>w.pondId===pond?.id).slice().reverse().slice(-10);
   const waterLabels=pondWater.map(w=>w.date);
   const waterDatasets=WATER_PARAMS.slice(0,3).map((wp,i)=>({
-    label:wp.label.split(" (")[0],
+    label:waterParamLabel(wp),
     data:pondWater.map(w=>parseFloat(w[wp.key])||null),
     borderColor:["#0d9488","#2563eb","#7c3aed"][i],
     backgroundColor:"transparent",
   }));
 
-  // Feed vs growth efficiency
   const feedActs=activities.filter(a=>a.pondId===pond?.id&&a.type==="Feeding");
   const totalFeedUsed=feedActs.reduce((s,a)=>s+(+a.quantity||0),0);
   const biomass=pond?calcBiomass(pond):0;
   const fcr=totalFeedUsed>0&&biomass>0?(totalFeedUsed/biomass).toFixed(2):null;
   const sp=pond?SPECIES_DATA[pond.species]||SPECIES_DATA.catfish:null;
 
-  // Activity breakdown
   const actTypes={};
   activities.filter(a=>a.pondId===pond?.id).forEach(a=>{actTypes[a.type]=(actTypes[a.type]||0)+1;});
 
-  // Survival rate (assume start pop from stocking activity or use current)
   const stockAct=activities.find(a=>a.pondId===pond?.id&&a.type==="Stocking");
   const startPop=stockAct?+stockAct.quantity:pond?.population||0;
   const survivalRate=pond&&startPop>0?((pond.population/startPop)*100).toFixed(1):null;
@@ -717,7 +741,6 @@ function AnalyticsTab({pond,ponds,activities,waterLogs,growthLogs,expenses,setMo
       <SectionHead icon="ti-chart-bar" title={`Analytics — ${pond?.name}`}
         action={<Btn onClick={()=>setModal("addGrowth")} variant="primary"><i className="ti ti-plus" style={{fontSize:13}} aria-hidden/> Log Growth</Btn>}/>
 
-      {/* KPIs */}
       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(130px,1fr))",gap:10,marginBottom:"1.25rem"}}>
         <MetricCard label="Current Biomass" value={biomass.toFixed(1)} unit="kg" icon="ti-fish"/>
         <MetricCard label="FCR" value={fcr||"—"} icon="ti-refresh" color={fcr&&sp&&parseFloat(fcr)>sp.idealFCR+0.3?C.red:fcr?C.green:C.muted} sub={sp?`Ideal: ${sp.idealFCR}`:""} />
@@ -725,17 +748,16 @@ function AnalyticsTab({pond,ponds,activities,waterLogs,growthLogs,expenses,setMo
         {survivalRate&&<MetricCard label="Survival Rate" value={survivalRate} unit="%" icon="ti-heart" color={parseFloat(survivalRate)>80?C.green:C.yellow}/>}
       </div>
 
-      {/* Sub-tabs */}
-      <div style={{display:"flex",gap:6,marginBottom:"1rem",flexWrap:"wrap"}}>
-        {[["growth","Growth Curve"],["water","Water Trends"],["activity","Activity Log"],["harvest","Harvest Forecast"]].map(([v,l])=>(
-          <button key={v} onClick={()=>setView(v)} style={{padding:"5px 12px",fontSize:12,borderRadius:20,border:`0.5px solid ${view===v?C.teal:C.border}`,background:view===v?"#ccfbf1":"transparent",color:view===v?"#0f766e":C.textSec,cursor:"pointer"}}>{l}</button>
-        ))}
-      </div>
+      <FilterPills
+        items={[["growth","Growth Curve"],["water","Water Trends"],["activity","Activity Log"],["harvest","Harvest Forecast"]]}
+        active={view}
+        onChange={setView}
+      />
 
       {view==="growth"&&(
         <Card>
           <div style={{fontSize:13,fontWeight:500,marginBottom:12}}>Weight Growth Over Time (g)</div>
-          {growth.length<2?<p style={{fontSize:12,color:C.textSec,textAlign:"center",padding:"2rem 0"}}>Log at least 2 growth readings to see the curve.</p>:<LineChart labels={growthLabels} datasets={growthDatasets} height={220}/>}
+          {growth.length<2?<EmptyState message="Log at least 2 growth readings to see the curve."/>:<ChartWrapper type="line" labels={growthLabels} datasets={growthDatasets} height={220}/>}
           {growth.length>0&&(
             <div style={{marginTop:"1rem",display:"flex",gap:12,flexWrap:"wrap"}}>
               {growth.map((g,i)=>(
@@ -753,16 +775,17 @@ function AnalyticsTab({pond,ponds,activities,waterLogs,growthLogs,expenses,setMo
       {view==="water"&&(
         <Card>
           <div style={{fontSize:13,fontWeight:500,marginBottom:12}}>Water Parameter Trends (last 10 readings)</div>
-          {pondWater.length<2?<p style={{fontSize:12,color:C.textSec,textAlign:"center",padding:"2rem 0"}}>Log more water readings to see trends.</p>:<LineChart labels={waterLabels} datasets={waterDatasets} height={220}/>}
+          {pondWater.length<2?<EmptyState message="Log more water readings to see trends."/>:<ChartWrapper type="line" labels={waterLabels} datasets={waterDatasets} height={220}/>}
         </Card>
       )}
 
       {view==="activity"&&(
         <Card>
           <div style={{fontSize:13,fontWeight:500,marginBottom:12}}>Activity Distribution</div>
-          {Object.keys(actTypes).length===0?<p style={{fontSize:12,color:C.textSec,textAlign:"center",padding:"2rem 0"}}>No activities logged yet.</p>:(
+          {Object.keys(actTypes).length===0?<EmptyState message="No activities logged yet."/>:(
             <>
-              <BarChart
+              <ChartWrapper
+                type="bar"
                 labels={Object.keys(actTypes)}
                 datasets={[{label:"Count",data:Object.values(actTypes),backgroundColor:"#0d9488"}]}
                 height={200}/>
@@ -792,7 +815,7 @@ function HarvestForecast({pond,expenses,setModal}){
   const daysToHarvest=remaining>0?Math.ceil(remaining/(dailyGain||3)):0;
   const harvestBiomass=(targetWeight*pond.population)/1000;
   const estRevenue=harvestBiomass*sp.pricePerKg;
-  const totalExp=expenses.filter(e=>e.pondId===pond.id).reduce((s,e)=>s+(+e.amount||0),0);
+  const totalExp=calcPondExpenses(expenses,pond.id);
   const margin=estRevenue-totalExp;
   const marginPct=estRevenue>0?((margin/estRevenue)*100).toFixed(1):0;
 
@@ -816,7 +839,7 @@ function HarvestForecast({pond,expenses,setModal}){
       </div>
       {daysToHarvest===0&&(
         <div style={{background:"#dcfce7",border:"0.5px solid #86efac",borderRadius:8,padding:"10px 14px",fontSize:13,color:"#166534",fontWeight:500}}>
-          🎉 Fish have reached harvest weight! Plan your harvest soon.
+          Fish have reached harvest weight! Plan your harvest soon.
         </div>
       )}
       <Btn onClick={()=>setModal("harvest")} variant="primary" style={{marginTop:10}}>
@@ -830,13 +853,11 @@ function HarvestForecast({pond,expenses,setModal}){
 function FinanceTab({ponds,expenses,setExpenses,setModal,addExpense}){
   const [selPond,setSelPond]=useState("all");
   const filtered=selPond==="all"?expenses:expenses.filter(e=>e.pondId===selPond);
-  const totalExp=filtered.reduce((s,e)=>s+(+e.amount||0),0);
+  const {revenue:estRevAll,cost:totalExp,margin:pnl}=calcPnL(ponds,filtered,selPond);
+
   const byCategory={};
   filtered.forEach(e=>{byCategory[e.category]=(byCategory[e.category]||0)+(+e.amount||0);});
-  const estRevAll=ponds.filter(p=>selPond==="all"||p.id===selPond).reduce((s,p)=>s+calcEstRevenue(p),0);
-  const pnl=estRevAll-totalExp;
 
-  // Monthly spending
   const monthly={};
   filtered.forEach(e=>{const m=e.date.slice(0,7);monthly[m]=(monthly[m]||0)+(+e.amount||0);});
   const mLabels=Object.keys(monthly).sort();
@@ -847,11 +868,7 @@ function FinanceTab({ponds,expenses,setExpenses,setModal,addExpense}){
       <SectionHead icon="ti-currency-dollar" title="Farm Finance"
         action={<Btn onClick={()=>setModal("addExpense")} variant="primary"><i className="ti ti-plus" style={{fontSize:13}} aria-hidden/> Add Expense</Btn>}/>
 
-      <div style={{display:"flex",gap:6,marginBottom:"1rem",flexWrap:"wrap"}}>
-        {[["all","All Ponds"],...ponds.map(p=>[p.id,p.name])].map(([v,l])=>(
-          <button key={v} onClick={()=>setSelPond(v)} style={{padding:"4px 12px",fontSize:12,borderRadius:20,border:`0.5px solid ${selPond===v?C.teal:C.border}`,background:selPond===v?"#ccfbf1":"transparent",color:selPond===v?"#0f766e":C.textSec,cursor:"pointer"}}>{l}</button>
-        ))}
-      </div>
+      <FilterPills items={[["all","All Ponds"],...ponds.map(p=>[p.id,p.name])]} active={selPond} onChange={setSelPond}/>
 
       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:10,marginBottom:"1.25rem"}}>
         <MetricCard label="Total Expenses" value={`GHS ${Math.round(totalExp).toLocaleString()}`} icon="ti-receipt" color={C.red}/>
@@ -868,7 +885,7 @@ function FinanceTab({ponds,expenses,setExpenses,setModal,addExpense}){
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"1rem",marginBottom:"1rem"}}>
         <Card>
           <div style={{fontSize:13,fontWeight:500,marginBottom:10}}>Expenses by Category</div>
-          {Object.keys(byCategory).length===0?<p style={{fontSize:12,color:C.textSec}}>No data.</p>:(
+          {Object.keys(byCategory).length===0?<EmptyState message="No data." padding="1rem 0"/>:(
             <>
               {Object.entries(byCategory).sort((a,b)=>b[1]-a[1]).map(([cat,amt])=>{
                 const pct=(amt/Math.max(1,totalExp))*100;
@@ -886,15 +903,15 @@ function FinanceTab({ponds,expenses,setExpenses,setModal,addExpense}){
         </Card>
         <Card>
           <div style={{fontSize:13,fontWeight:500,marginBottom:10}}>Monthly Spending</div>
-          {mLabels.length===0?<p style={{fontSize:12,color:C.textSec}}>No data.</p>:
-            <BarChart labels={mLabels.map(m=>m.slice(5))} datasets={[{label:"GHS",data:mVals,backgroundColor:"#2563eb"}]} height={180}/>
+          {mLabels.length===0?<EmptyState message="No data." padding="1rem 0"/>:
+            <ChartWrapper type="bar" labels={mLabels.map(m=>m.slice(5))} datasets={[{label:"GHS",data:mVals,backgroundColor:"#2563eb"}]} height={180}/>
           }
         </Card>
       </div>
 
       <Card>
         <div style={{fontSize:13,fontWeight:500,marginBottom:10}}>Expense Log</div>
-        {filtered.length===0?<p style={{fontSize:12,color:C.textSec,textAlign:"center",padding:"1rem"}}>No expenses recorded.</p>:
+        {filtered.length===0?<EmptyState message="No expenses recorded."/>:
           [...filtered].reverse().map(e=>{
             const p=ponds.find(x=>x.id===e.pondId);
             return(
@@ -908,7 +925,7 @@ function FinanceTab({ponds,expenses,setExpenses,setModal,addExpense}){
                 </div>
                 <div style={{display:"flex",gap:8,alignItems:"center"}}>
                   <div style={{fontWeight:500,color:C.red}}>GHS {(+e.amount||0).toLocaleString()}</div>
-                  <button onClick={()=>setExpenses(es=>es.filter(x=>x.id!==e.id))} style={{background:"none",border:"none",cursor:"pointer",color:C.red,fontSize:12}}>×</button>
+                  <DeleteBtn onClick={()=>setExpenses(es=>es.filter(x=>x.id!==e.id))}/>
                 </div>
               </div>
             );
@@ -932,8 +949,8 @@ function HealthTab({ponds,waterLogs,activities,totalFeedKg,daysLeft}){
       const v=parseFloat(latest[wp.key]);
       if(!isNaN(v)){
         const st=getStatus(v,wp.min,wp.max);
-        if(st==="red")alerts.push({level:"red",msg:`${p.name}: ${wp.label.split(" (")[0]} critical (${v}${wp.unit})`,icon:"ti-alert-triangle"});
-        else if(st==="yellow")alerts.push({level:"yellow",msg:`${p.name}: ${wp.label.split(" (")[0]} borderline (${v}${wp.unit})`,icon:"ti-alert-circle"});
+        if(st==="red")alerts.push({level:"red",msg:`${p.name}: ${waterParamLabel(wp)} critical (${v}${wp.unit})`,icon:"ti-alert-triangle"});
+        else if(st==="yellow")alerts.push({level:"yellow",msg:`${p.name}: ${waterParamLabel(wp)} borderline (${v}${wp.unit})`,icon:"ti-alert-circle"});
       }
     });
   });
@@ -994,130 +1011,91 @@ function HealthTab({ponds,waterLogs,activities,totalFeedKg,daysLeft}){
   );
 }
 
-/* ═══ FORMS ═══════════════════════════════════════════════════ */
+/* ═══ FORMS (using shared useFormState + FormModal) ═══════════ */
 function PondForm({pond,onSave,onClose}){
-  const [f,setF]=useState(pond||{name:"",species:"catfish",stage:"fingerling",population:500,avgWeight:10,area:100,volume:50,stocked:todayStr(),status:"active",stockingCost:0});
-  const s=(k,v)=>setF(x=>({...x,[k]:v}));
+  const [f,set]=useFormState(pond||{name:"",species:"catfish",stage:"fingerling",population:500,avgWeight:10,area:100,volume:50,stocked:todayStr(),status:"active",stockingCost:0});
   return(
-    <Modal title={pond?"Edit Pond":"Add New Pond"} onClose={onClose}>
-      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-        <FormRow label="Pond Name" span><input value={f.name} onChange={e=>s("name",e.target.value)} style={{fontSize:13}}/></FormRow>
-        <FormRow label="Species"><Sel value={f.species} onChange={v=>s("species",v)} options={Object.entries(SPECIES_DATA).map(([k,v])=>[k,v.name])}/></FormRow>
-        <FormRow label="Stage"><Sel value={f.stage} onChange={v=>s("stage",v)} options={STAGES.map(x=>[x,STAGE_LABELS[x]])}/></FormRow>
-        <FormRow label="Population"><input type="number" value={f.population} onChange={e=>s("population",e.target.value)} style={{fontSize:13}}/></FormRow>
-        <FormRow label="Avg Weight (g)"><input type="number" value={f.avgWeight} onChange={e=>s("avgWeight",e.target.value)} style={{fontSize:13}}/></FormRow>
-        <FormRow label="Area (m²)"><input type="number" value={f.area} onChange={e=>s("area",e.target.value)} style={{fontSize:13}}/></FormRow>
-        <FormRow label="Volume (m³)"><input type="number" value={f.volume} onChange={e=>s("volume",e.target.value)} style={{fontSize:13}}/></FormRow>
-        <FormRow label="Stocking Date"><input type="date" value={f.stocked} onChange={e=>s("stocked",e.target.value)} style={{fontSize:13}}/></FormRow>
-        <FormRow label="Stocking Cost (GHS)"><input type="number" value={f.stockingCost} onChange={e=>s("stockingCost",e.target.value)} style={{fontSize:13}}/></FormRow>
-        <FormRow label="Status"><Sel value={f.status} onChange={v=>s("status",v)} options={[["active","Active"],["fallow","Fallow"],["harvested","Harvested"],["treatment","Under Treatment"]]}/></FormRow>
-      </div>
-      <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:"1rem"}}>
-        <Btn onClick={onClose} variant="outline">Cancel</Btn>
-        <Btn onClick={()=>onSave({...f,population:+f.population,avgWeight:+f.avgWeight,area:+f.area,volume:+f.volume,stockingCost:+f.stockingCost})} variant="primary">Save Pond</Btn>
-      </div>
-    </Modal>
+    <FormModal title={pond?"Edit Pond":"Add New Pond"} onClose={onClose} saveLabel="Save Pond"
+      onSave={()=>onSave({...f,population:+f.population,avgWeight:+f.avgWeight,area:+f.area,volume:+f.volume,stockingCost:+f.stockingCost})}>
+      <FormRow label="Pond Name" span><input value={f.name} onChange={e=>set("name",e.target.value)} style={{fontSize:13}}/></FormRow>
+      <FormRow label="Species"><Sel value={f.species} onChange={v=>set("species",v)} options={Object.entries(SPECIES_DATA).map(([k,v])=>[k,v.name])}/></FormRow>
+      <FormRow label="Stage"><Sel value={f.stage} onChange={v=>set("stage",v)} options={STAGES.map(x=>[x,STAGE_LABELS[x]])}/></FormRow>
+      <FormRow label="Population"><input type="number" value={f.population} onChange={e=>set("population",e.target.value)} style={{fontSize:13}}/></FormRow>
+      <FormRow label="Avg Weight (g)"><input type="number" value={f.avgWeight} onChange={e=>set("avgWeight",e.target.value)} style={{fontSize:13}}/></FormRow>
+      <FormRow label="Area (m²)"><input type="number" value={f.area} onChange={e=>set("area",e.target.value)} style={{fontSize:13}}/></FormRow>
+      <FormRow label="Volume (m³)"><input type="number" value={f.volume} onChange={e=>set("volume",e.target.value)} style={{fontSize:13}}/></FormRow>
+      <FormRow label="Stocking Date"><input type="date" value={f.stocked} onChange={e=>set("stocked",e.target.value)} style={{fontSize:13}}/></FormRow>
+      <FormRow label="Stocking Cost (GHS)"><input type="number" value={f.stockingCost} onChange={e=>set("stockingCost",e.target.value)} style={{fontSize:13}}/></FormRow>
+      <FormRow label="Status"><Sel value={f.status} onChange={v=>set("status",v)} options={[["active","Active"],["fallow","Fallow"],["harvested","Harvested"],["treatment","Under Treatment"]]}/></FormRow>
+    </FormModal>
   );
 }
 
 function ActivityForm({ponds,defaultPond,onSave,onClose}){
-  const [f,setF]=useState({pondId:defaultPond,type:"Feeding",quantity:"",unit:"kg",note:"",date:todayStr(),status:"done"});
-  const s=(k,v)=>setF(x=>({...x,[k]:v}));
+  const [f,set]=useFormState({pondId:defaultPond,type:"Feeding",quantity:"",unit:"kg",note:"",date:todayStr(),status:"done"});
   return(
-    <Modal title="Log Activity" onClose={onClose}>
-      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-        <FormRow label="Pond"><Sel value={f.pondId} onChange={v=>s("pondId",v)} options={ponds.map(p=>[p.id,p.name])}/></FormRow>
-        <FormRow label="Activity Type"><Sel value={f.type} onChange={v=>s("type",v)} options={ACTIVITY_TYPES.map(t=>[t,t])}/></FormRow>
-        <FormRow label="Quantity"><input type="number" value={f.quantity} onChange={e=>s("quantity",e.target.value)} placeholder="e.g. 5" style={{fontSize:13}}/></FormRow>
-        <FormRow label="Unit"><Sel value={f.unit} onChange={v=>s("unit",v)} options={[["kg","kg"],["L","L"],["pcs","pcs"],["g","g"],["mg/L","mg/L"],["%","%"]]}/></FormRow>
-        <FormRow label="Date"><input type="date" value={f.date} onChange={e=>s("date",e.target.value)} style={{fontSize:13}}/></FormRow>
-        <FormRow label="Status"><Sel value={f.status} onChange={v=>s("status",v)} options={[["done","Done"],["delayed","Delayed"],["missed","Missed"]]}/></FormRow>
-        <FormRow label="Notes" span><textarea value={f.note} onChange={e=>s("note",e.target.value)} rows={2} style={{fontSize:13,resize:"vertical"}} placeholder="Optional..."/></FormRow>
-      </div>
-      <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:"1rem"}}>
-        <Btn onClick={onClose} variant="outline">Cancel</Btn>
-        <Btn onClick={()=>onSave(f)} variant="primary">Log Activity</Btn>
-      </div>
-    </Modal>
+    <FormModal title="Log Activity" onClose={onClose} saveLabel="Log Activity" onSave={()=>onSave(f)}>
+      <FormRow label="Pond"><Sel value={f.pondId} onChange={v=>set("pondId",v)} options={ponds.map(p=>[p.id,p.name])}/></FormRow>
+      <FormRow label="Activity Type"><Sel value={f.type} onChange={v=>set("type",v)} options={ACTIVITY_TYPES.map(t=>[t,t])}/></FormRow>
+      <FormRow label="Quantity"><input type="number" value={f.quantity} onChange={e=>set("quantity",e.target.value)} placeholder="e.g. 5" style={{fontSize:13}}/></FormRow>
+      <FormRow label="Unit"><Sel value={f.unit} onChange={v=>set("unit",v)} options={[["kg","kg"],["L","L"],["pcs","pcs"],["g","g"],["mg/L","mg/L"],["%","%"]]}/></FormRow>
+      <FormRow label="Date"><input type="date" value={f.date} onChange={e=>set("date",e.target.value)} style={{fontSize:13}}/></FormRow>
+      <FormRow label="Status"><Sel value={f.status} onChange={v=>set("status",v)} options={[["done","Done"],["delayed","Delayed"],["missed","Missed"]]}/></FormRow>
+      <FormRow label="Notes" span><textarea value={f.note} onChange={e=>set("note",e.target.value)} rows={2} style={{fontSize:13,resize:"vertical"}} placeholder="Optional..."/></FormRow>
+    </FormModal>
   );
 }
 
 function WaterForm({ponds,defaultPond,onSave,onClose}){
-  const [f,setF]=useState({pondId:defaultPond,date:todayStr(),temperature:"",ph:"",oxygen:"",ammonia:"",turbidity:""});
-  const s=(k,v)=>setF(x=>({...x,[k]:v}));
+  const [f,set]=useFormState({pondId:defaultPond,date:todayStr(),temperature:"",ph:"",oxygen:"",ammonia:"",turbidity:""});
   return(
-    <Modal title="Log Water Quality Reading" onClose={onClose} wide>
-      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-        <FormRow label="Pond"><Sel value={f.pondId} onChange={v=>s("pondId",v)} options={ponds.map(p=>[p.id,p.name])}/></FormRow>
-        <FormRow label="Date"><input type="date" value={f.date} onChange={e=>s("date",e.target.value)} style={{fontSize:13}}/></FormRow>
-        {WATER_PARAMS.map(wp=>(
-          <FormRow key={wp.key} label={wp.label}><input type="number" step="0.01" value={f[wp.key]} onChange={e=>s(wp.key,e.target.value)} placeholder={`${wp.min}–${wp.max}`} style={{fontSize:13}}/></FormRow>
-        ))}
-      </div>
-      <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:"1rem"}}>
-        <Btn onClick={onClose} variant="outline">Cancel</Btn>
-        <Btn onClick={()=>onSave(f)} variant="primary">Save Reading</Btn>
-      </div>
-    </Modal>
+    <FormModal title="Log Water Quality Reading" onClose={onClose} saveLabel="Save Reading" wide onSave={()=>onSave(f)}>
+      <FormRow label="Pond"><Sel value={f.pondId} onChange={v=>set("pondId",v)} options={ponds.map(p=>[p.id,p.name])}/></FormRow>
+      <FormRow label="Date"><input type="date" value={f.date} onChange={e=>set("date",e.target.value)} style={{fontSize:13}}/></FormRow>
+      {WATER_PARAMS.map(wp=>(
+        <FormRow key={wp.key} label={wp.label}><input type="number" step="0.01" value={f[wp.key]} onChange={e=>set(wp.key,e.target.value)} placeholder={`${wp.min}–${wp.max}`} style={{fontSize:13}}/></FormRow>
+      ))}
+    </FormModal>
   );
 }
 
 function FeedStockForm({onSave,onClose}){
-  const [f,setF]=useState({brand:"",type:"Grower",quantityKg:"",costPerKg:"",dateAdded:todayStr()});
-  const s=(k,v)=>setF(x=>({...x,[k]:v}));
+  const [f,set]=useFormState({brand:"",type:"Grower",quantityKg:"",costPerKg:"",dateAdded:todayStr()});
   return(
-    <Modal title="Add Feed Stock" onClose={onClose}>
-      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-        <FormRow label="Brand / Product" span><input value={f.brand} onChange={e=>s("brand",e.target.value)} style={{fontSize:13}}/></FormRow>
-        <FormRow label="Feed Type"><Sel value={f.type} onChange={v=>s("type",v)} options={[["Starter","Starter (0.5–1mm)"],["Grower","Grower (2–3mm)"],["Finisher","Finisher (4–6mm)"],["General","General"]]}/></FormRow>
-        <FormRow label="Quantity (kg)"><input type="number" value={f.quantityKg} onChange={e=>s("quantityKg",e.target.value)} style={{fontSize:13}}/></FormRow>
-        <FormRow label="Cost/kg (GHS)"><input type="number" step="0.01" value={f.costPerKg} onChange={e=>s("costPerKg",e.target.value)} style={{fontSize:13}}/></FormRow>
-        <FormRow label="Date Added"><input type="date" value={f.dateAdded} onChange={e=>s("dateAdded",e.target.value)} style={{fontSize:13}}/></FormRow>
-      </div>
-      <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:"1rem"}}>
-        <Btn onClick={onClose} variant="outline">Cancel</Btn>
-        <Btn onClick={()=>onSave({...f,quantityKg:+f.quantityKg,costPerKg:+f.costPerKg})} variant="primary">Add Stock</Btn>
-      </div>
-    </Modal>
+    <FormModal title="Add Feed Stock" onClose={onClose} saveLabel="Add Stock"
+      onSave={()=>onSave({...f,quantityKg:+f.quantityKg,costPerKg:+f.costPerKg})}>
+      <FormRow label="Brand / Product" span><input value={f.brand} onChange={e=>set("brand",e.target.value)} style={{fontSize:13}}/></FormRow>
+      <FormRow label="Feed Type"><Sel value={f.type} onChange={v=>set("type",v)} options={[["Starter","Starter (0.5–1mm)"],["Grower","Grower (2–3mm)"],["Finisher","Finisher (4–6mm)"],["General","General"]]}/></FormRow>
+      <FormRow label="Quantity (kg)"><input type="number" value={f.quantityKg} onChange={e=>set("quantityKg",e.target.value)} style={{fontSize:13}}/></FormRow>
+      <FormRow label="Cost/kg (GHS)"><input type="number" step="0.01" value={f.costPerKg} onChange={e=>set("costPerKg",e.target.value)} style={{fontSize:13}}/></FormRow>
+      <FormRow label="Date Added"><input type="date" value={f.dateAdded} onChange={e=>set("dateAdded",e.target.value)} style={{fontSize:13}}/></FormRow>
+    </FormModal>
   );
 }
 
 function ExpenseForm({ponds,defaultPond,onSave,onClose}){
-  const [f,setF]=useState({pondId:defaultPond,category:"Feed",amount:"",date:todayStr(),note:""});
-  const s=(k,v)=>setF(x=>({...x,[k]:v}));
+  const [f,set]=useFormState({pondId:defaultPond,category:"Feed",amount:"",date:todayStr(),note:""});
   return(
-    <Modal title="Add Expense" onClose={onClose}>
-      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-        <FormRow label="Pond"><Sel value={f.pondId} onChange={v=>s("pondId",v)} options={ponds.map(p=>[p.id,p.name])}/></FormRow>
-        <FormRow label="Category"><Sel value={f.category} onChange={v=>s("category",v)} options={EXPENSE_CATS.map(c=>[c,c])}/></FormRow>
-        <FormRow label="Amount (GHS)"><input type="number" step="0.01" value={f.amount} onChange={e=>s("amount",e.target.value)} style={{fontSize:13}}/></FormRow>
-        <FormRow label="Date"><input type="date" value={f.date} onChange={e=>s("date",e.target.value)} style={{fontSize:13}}/></FormRow>
-        <FormRow label="Description" span><textarea value={f.note} onChange={e=>s("note",e.target.value)} rows={2} style={{fontSize:13,resize:"vertical"}}/></FormRow>
-      </div>
-      <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:"1rem"}}>
-        <Btn onClick={onClose} variant="outline">Cancel</Btn>
-        <Btn onClick={()=>onSave({...f,amount:+f.amount})} variant="primary">Add Expense</Btn>
-      </div>
-    </Modal>
+    <FormModal title="Add Expense" onClose={onClose} saveLabel="Add Expense" onSave={()=>onSave({...f,amount:+f.amount})}>
+      <FormRow label="Pond"><Sel value={f.pondId} onChange={v=>set("pondId",v)} options={ponds.map(p=>[p.id,p.name])}/></FormRow>
+      <FormRow label="Category"><Sel value={f.category} onChange={v=>set("category",v)} options={EXPENSE_CATS.map(c=>[c,c])}/></FormRow>
+      <FormRow label="Amount (GHS)"><input type="number" step="0.01" value={f.amount} onChange={e=>set("amount",e.target.value)} style={{fontSize:13}}/></FormRow>
+      <FormRow label="Date"><input type="date" value={f.date} onChange={e=>set("date",e.target.value)} style={{fontSize:13}}/></FormRow>
+      <FormRow label="Description" span><textarea value={f.note} onChange={e=>set("note",e.target.value)} rows={2} style={{fontSize:13,resize:"vertical"}}/></FormRow>
+    </FormModal>
   );
 }
 
 function GrowthForm({ponds,defaultPond,onSave,onClose}){
-  const [f,setF]=useState({pondId:defaultPond,date:todayStr(),weight:"",population:""});
-  const s=(k,v)=>setF(x=>({...x,[k]:v}));
+  const [f,set]=useFormState({pondId:defaultPond,date:todayStr(),weight:"",population:""});
   return(
-    <Modal title="Log Growth Sample" onClose={onClose}>
-      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-        <FormRow label="Pond"><Sel value={f.pondId} onChange={v=>s("pondId",v)} options={ponds.map(p=>[p.id,p.name])}/></FormRow>
-        <FormRow label="Date"><input type="date" value={f.date} onChange={e=>s("date",e.target.value)} style={{fontSize:13}}/></FormRow>
-        <FormRow label="Avg Weight (g)"><input type="number" value={f.weight} onChange={e=>s("weight",e.target.value)} placeholder="e.g. 250" style={{fontSize:13}}/></FormRow>
-        <FormRow label="Population (optional)"><input type="number" value={f.population} onChange={e=>s("population",e.target.value)} style={{fontSize:13}}/></FormRow>
-      </div>
-      <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:"1rem"}}>
-        <Btn onClick={onClose} variant="outline">Cancel</Btn>
-        <Btn onClick={()=>onSave(f.pondId,{date:f.date,weight:+f.weight,population:+f.population||undefined})} variant="primary">Log Growth</Btn>
-      </div>
-    </Modal>
+    <FormModal title="Log Growth Sample" onClose={onClose} saveLabel="Log Growth"
+      onSave={()=>onSave(f.pondId,{date:f.date,weight:+f.weight,population:+f.population||undefined})}>
+      <FormRow label="Pond"><Sel value={f.pondId} onChange={v=>set("pondId",v)} options={ponds.map(p=>[p.id,p.name])}/></FormRow>
+      <FormRow label="Date"><input type="date" value={f.date} onChange={e=>set("date",e.target.value)} style={{fontSize:13}}/></FormRow>
+      <FormRow label="Avg Weight (g)"><input type="number" value={f.weight} onChange={e=>set("weight",e.target.value)} placeholder="e.g. 250" style={{fontSize:13}}/></FormRow>
+      <FormRow label="Population (optional)"><input type="number" value={f.population} onChange={e=>set("population",e.target.value)} style={{fontSize:13}}/></FormRow>
+    </FormModal>
   );
 }
 
@@ -1180,7 +1158,7 @@ function HarvestPlanner({pond,expenses,onClose}){
   const sp=SPECIES_DATA[pond.species]||SPECIES_DATA.catfish;
   const biomass=calcBiomass(pond);
   const harvestBiomass=(sp.harvestWeightG*pond.population)/1000;
-  const totalExp=expenses.filter(e=>e.pondId===pond.id).reduce((s,e)=>s+(+e.amount||0),0);
+  const totalExp=calcPondExpenses(expenses,pond.id);
   const [price,setPrice]=useState(sp.pricePerKg);
   const [mortality,setMortality]=useState(5);
   const [opCost,setOpCost]=useState(50);
@@ -1205,8 +1183,8 @@ function HarvestPlanner({pond,expenses,onClose}){
           </div>
         ))}
       </div>
-      {margin<0&&<div style={{background:"#fee2e2",border:"0.5px solid #fca5a5",borderRadius:8,padding:"10px 14px",marginBottom:"1rem",fontSize:13,color:"#991b1b"}}>⚠ At current prices, this harvest will be a loss. Consider waiting for better market prices or reducing costs.</div>}
-      {margin>0&&<div style={{background:"#dcfce7",border:"0.5px solid #86efac",borderRadius:8,padding:"10px 14px",marginBottom:"1rem",fontSize:13,color:"#166534"}}>✓ This harvest is projected to be profitable at GHS {price}/kg market price.</div>}
+      {margin<0&&<div style={{background:"#fee2e2",border:"0.5px solid #fca5a5",borderRadius:8,padding:"10px 14px",marginBottom:"1rem",fontSize:13,color:"#991b1b"}}>At current prices, this harvest will be a loss. Consider waiting for better market prices or reducing costs.</div>}
+      {margin>0&&<div style={{background:"#dcfce7",border:"0.5px solid #86efac",borderRadius:8,padding:"10px 14px",marginBottom:"1rem",fontSize:13,color:"#166534"}}>This harvest is projected to be profitable at GHS {price}/kg market price.</div>}
       <div style={{fontSize:12,color:C.textSec,marginBottom:6}}>Break-even price: <strong>GHS {harvestKg>0?(totalCost/harvestKg).toFixed(2):0}/kg</strong></div>
       <Btn onClick={onClose} variant="outline">Close</Btn>
     </Modal>
