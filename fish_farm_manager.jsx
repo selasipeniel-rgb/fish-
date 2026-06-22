@@ -57,7 +57,14 @@ const DEFAULT_GROWTH = {
 
 function daysAgo(n){return new Date(Date.now()-n*86400000).toISOString().split("T")[0];}
 function todayStr(){return new Date().toISOString().split("T")[0];}
-function uid(){return Math.random().toString(36).slice(2,9);}
+function uid(){
+  if(typeof crypto!=="undefined"&&crypto.getRandomValues){
+    const buf=new Uint8Array(7);
+    crypto.getRandomValues(buf);
+    return Array.from(buf,b=>b.toString(36).padStart(2,"0")).join("").slice(0,9);
+  }
+  return Math.random().toString(36).slice(2,9);
+}
 
 /* ─── COLORS ─────────────────────────────────────────────────── */
 const C = {
@@ -253,7 +260,20 @@ export default function FishFarm(){
 
   // persist
   useEffect(()=>{
-    try{const s=localStorage.getItem("ff2");if(s){const d=JSON.parse(s);setPonds(d.ponds||DEFAULT_PONDS);setActivities(d.activities||DEFAULT_ACTIVITIES);setWaterLogs(d.waterLogs||DEFAULT_WATER);setFeedStock(d.feedStock||DEFAULT_FEED_STOCK);setExpenses(d.expenses||DEFAULT_EXPENSES);setGrowthLogs(d.growthLogs||DEFAULT_GROWTH);}}catch{}
+    try{
+      const s=localStorage.getItem("ff2");
+      if(s){
+        const d=JSON.parse(s);
+        if(d&&typeof d==="object"&&!Array.isArray(d)){
+          if(Array.isArray(d.ponds))setPonds(d.ponds);
+          if(Array.isArray(d.activities))setActivities(d.activities);
+          if(Array.isArray(d.waterLogs))setWaterLogs(d.waterLogs);
+          if(Array.isArray(d.feedStock))setFeedStock(d.feedStock);
+          if(Array.isArray(d.expenses))setExpenses(d.expenses);
+          if(d.growthLogs&&typeof d.growthLogs==="object"&&!Array.isArray(d.growthLogs))setGrowthLogs(d.growthLogs);
+        }
+      }
+    }catch{ /* corrupted storage — fall back to defaults */ }
   },[]);
   useEffect(()=>{
     try{localStorage.setItem("ff2",JSON.stringify({ponds,activities,waterLogs,feedStock,expenses,growthLogs}));}catch{}
@@ -287,7 +307,7 @@ export default function FishFarm(){
   return(
     <>
       {/* Chart.js CDN */}
-      <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js" async/>
+      <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js" integrity="sha384-dug+JxfBvklEQdJ4AYuBBAIScUz0bVN73xpy273gcAwHjb3qI0fXmuYNaNfdyYJG" crossOrigin="anonymous" async/>
       <div style={{fontFamily:"var(--font-sans)",color:C.text,maxWidth:880,margin:"0 auto",padding:"1.5rem 1rem"}}>
         <h2 className="sr-only">Fish Farm Management System</h2>
 
@@ -1014,7 +1034,18 @@ function PondForm({pond,onSave,onClose}){
       </div>
       <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:"1rem"}}>
         <Btn onClick={onClose} variant="outline">Cancel</Btn>
-        <Btn onClick={()=>onSave({...f,population:+f.population,avgWeight:+f.avgWeight,area:+f.area,volume:+f.volume,stockingCost:+f.stockingCost})} variant="primary">Save Pond</Btn>
+        <Btn onClick={()=>{
+          const name=f.name.trim();
+          const population=Math.max(0,Math.round(+f.population||0));
+          const avgWeight=Math.max(0,+f.avgWeight||0);
+          const area=Math.max(0,+f.area||0);
+          const volume=Math.max(0,+f.volume||0);
+          const stockingCost=Math.max(0,+f.stockingCost||0);
+          if(!name){alert("Pond name is required.");return;}
+          if(population<=0){alert("Population must be a positive number.");return;}
+          if(area<=0){alert("Area must be a positive number.");return;}
+          onSave({...f,name,population,avgWeight,area,volume,stockingCost});
+        }} variant="primary">Save Pond</Btn>
       </div>
     </Modal>
   );
@@ -1036,7 +1067,12 @@ function ActivityForm({ponds,defaultPond,onSave,onClose}){
       </div>
       <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:"1rem"}}>
         <Btn onClick={onClose} variant="outline">Cancel</Btn>
-        <Btn onClick={()=>onSave(f)} variant="primary">Log Activity</Btn>
+        <Btn onClick={()=>{
+          if(!f.pondId){alert("Please select a pond.");return;}
+          if(!f.date){alert("Please select a date.");return;}
+          const quantity=f.quantity!==""?Math.max(0,+f.quantity||0):"";
+          onSave({...f,quantity,note:f.note.slice(0,500)});
+        }} variant="primary">Log Activity</Btn>
       </div>
     </Modal>
   );
@@ -1056,7 +1092,17 @@ function WaterForm({ponds,defaultPond,onSave,onClose}){
       </div>
       <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:"1rem"}}>
         <Btn onClick={onClose} variant="outline">Cancel</Btn>
-        <Btn onClick={()=>onSave(f)} variant="primary">Save Reading</Btn>
+        <Btn onClick={()=>{
+          if(!f.pondId){alert("Please select a pond.");return;}
+          if(!f.date){alert("Please select a date.");return;}
+          const cleaned={};
+          for(const k of ["pondId","date"])cleaned[k]=f[k];
+          for(const wp of WATER_PARAMS){
+            const v=parseFloat(f[wp.key]);
+            cleaned[wp.key]=isNaN(v)?"":Math.max(0,v);
+          }
+          onSave(cleaned);
+        }} variant="primary">Save Reading</Btn>
       </div>
     </Modal>
   );
@@ -1076,7 +1122,14 @@ function FeedStockForm({onSave,onClose}){
       </div>
       <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:"1rem"}}>
         <Btn onClick={onClose} variant="outline">Cancel</Btn>
-        <Btn onClick={()=>onSave({...f,quantityKg:+f.quantityKg,costPerKg:+f.costPerKg})} variant="primary">Add Stock</Btn>
+        <Btn onClick={()=>{
+          const brand=f.brand.trim();
+          const quantityKg=Math.max(0,+f.quantityKg||0);
+          const costPerKg=Math.max(0,+f.costPerKg||0);
+          if(!brand){alert("Brand / product name is required.");return;}
+          if(quantityKg<=0){alert("Quantity must be a positive number.");return;}
+          onSave({...f,brand,quantityKg,costPerKg});
+        }} variant="primary">Add Stock</Btn>
       </div>
     </Modal>
   );
@@ -1096,7 +1149,13 @@ function ExpenseForm({ponds,defaultPond,onSave,onClose}){
       </div>
       <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:"1rem"}}>
         <Btn onClick={onClose} variant="outline">Cancel</Btn>
-        <Btn onClick={()=>onSave({...f,amount:+f.amount})} variant="primary">Add Expense</Btn>
+        <Btn onClick={()=>{
+          const amount=Math.max(0,+f.amount||0);
+          if(!f.pondId){alert("Please select a pond.");return;}
+          if(amount<=0){alert("Amount must be a positive number.");return;}
+          if(!f.date){alert("Please select a date.");return;}
+          onSave({...f,amount,note:(f.note||"" ).slice(0,500)});
+        }} variant="primary">Add Expense</Btn>
       </div>
     </Modal>
   );
@@ -1115,7 +1174,14 @@ function GrowthForm({ponds,defaultPond,onSave,onClose}){
       </div>
       <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:"1rem"}}>
         <Btn onClick={onClose} variant="outline">Cancel</Btn>
-        <Btn onClick={()=>onSave(f.pondId,{date:f.date,weight:+f.weight,population:+f.population||undefined})} variant="primary">Log Growth</Btn>
+        <Btn onClick={()=>{
+          const weight=Math.max(0,+f.weight||0);
+          const population=f.population?Math.max(0,Math.round(+f.population)):undefined;
+          if(!f.pondId){alert("Please select a pond.");return;}
+          if(weight<=0){alert("Weight must be a positive number.");return;}
+          if(!f.date){alert("Please select a date.");return;}
+          onSave(f.pondId,{date:f.date,weight,population});
+        }} variant="primary">Log Growth</Btn>
       </div>
     </Modal>
   );
